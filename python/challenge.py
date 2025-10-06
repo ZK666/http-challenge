@@ -10,11 +10,12 @@ COARSE_THRESHOLD_MS = 80
 # 細かい sleep へ移行する境界 (ms)
 FINE_THRESHOLD_MS = 6
 # PUT 実行時に持たせる先行マージン (ms)
-LEAD_MS = 76
+LEAD_MS = 88
 
 
 def main():
     with requests.Session() as session:
+        # 同じHTTP接続を使い
         session.headers.update({"Connection": "keep-alive"})
 
         # 1. チャレンジ開始 (POST)
@@ -25,32 +26,37 @@ def main():
 
         print(f"チャレンジ開始: id={challenge_id}, 最初の呼出予定={next_time}")
 
-        # 2. 単層ループで繰り返し
+        # 2. actives_at の指示に従って次の PUT タイミングを待つ
         while True:
+            # actives_at から指定されるリードタイムを先に控えておく
+            target_time = next_time - LEAD_MS
+
             # 多段待機で指定時刻の直前まで進める
             while True:
                 now_ms = time.time_ns() // 1_000_000
-                diff = next_time - now_ms
-                #print("diff:" , diff)
-                if diff <= LEAD_MS:
+                diff_to_target = target_time - now_ms
+                #print("diff:" , diff_to_target)
+                if diff_to_target <= 0:
                     break
 
-                if diff > COARSE_THRESHOLD_MS:
-                    sleep_ms = diff - COARSE_THRESHOLD_MS
+                if diff_to_target > COARSE_THRESHOLD_MS:
+                    sleep_ms = diff_to_target - COARSE_THRESHOLD_MS
                     time.sleep(sleep_ms / 1000.0)
                     continue
 
-                if diff > FINE_THRESHOLD_MS:
+                if diff_to_target > FINE_THRESHOLD_MS:
+                    # 最後の 10ms 付近は 1ms 粒度で刻みながら近づく
                     time.sleep(0.001)
                     continue
 
-            #残りわずかな差分は忙等で埋める
-            # while time.time_ns() // 1_000_000 < next_time:
-            #     pass
+            # 残りわずかな差分は忙等で埋める
+            while time.time_ns() // 1_000_000 < target_time:
+                pass
 
             # 呼出実行 (PUT)
             send_start_wall_ms = time.time_ns() // 1_000_000
-            print(f"send-start diff: {send_start_wall_ms - next_time} ms")
+            send_diff = send_start_wall_ms - next_time
+            print(f"send-start diff: {send_diff} ms")
 
 
             send_start_ns = time.perf_counter_ns()
